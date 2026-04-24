@@ -1,0 +1,13 @@
+name = "pastry"
+main = "src/index.ts"
+compatibility_date = "2024-11-01"
+compatibility_flags = ["nodejs_compat"]
+
+routes = [
+  { pattern = "pastry.volyx.in", custom_domain = true }
+]
+
+[[kv_namespaces]]
+binding = "PASTES"
+id = "58028d0d8ffc4fbf96c89b099377ac35"
+preview_id = "33ffda20055e4cce8c5b9a36d9c7267f"

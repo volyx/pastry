@@ -1,0 +1,17 @@
+{
+  "name": "pastry",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "cf-typegen": "wrangler types"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20260424.1",
+    "wrangler": "^4.85.0"
+  },
+  "dependencies": {
+    "marked": "^18.0.2"
+  }
+}
