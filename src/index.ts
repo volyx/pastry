@@ -98,13 +98,32 @@ const CSS = `
   .line-count { color: var(--muted); font-size: 0.78rem; margin-top: 0.3rem; text-align: right; }
 `;
 
-function layout(title: string, body: string): Response {
+interface OgMeta {
+  url: string;
+  description?: string;
+  type?: "website" | "article";
+}
+
+function layout(title: string, body: string, og?: OgMeta): Response {
+  const ogTitle = escapeHtml(`${title} — Pastry`);
+  const ogDesc = escapeHtml(og?.description ?? "Fast, simple paste sharing — text & markdown");
+  const ogUrl = escapeHtml(og?.url ?? "https://pastry.volyx.in");
+  const ogType = og?.type ?? "website";
   const html = `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>${escapeHtml(title)} — Pastry</title>
+  <meta name="description" content="${ogDesc}" />
+  <meta property="og:type" content="${ogType}" />
+  <meta property="og:site_name" content="Pastry" />
+  <meta property="og:title" content="${ogTitle}" />
+  <meta property="og:description" content="${ogDesc}" />
+  <meta property="og:url" content="${ogUrl}" />
+  <meta name="twitter:card" content="summary" />
+  <meta name="twitter:title" content="${ogTitle}" />
+  <meta name="twitter:description" content="${ogDesc}" />
   <style>${CSS}</style>
 </head>
 <body>
@@ -161,7 +180,7 @@ function homePage(): Response {
       ta.addEventListener('input', update);
     </script>
   `;
-  return layout("New paste", body);
+  return layout("New paste", body, { url: "https://pastry.volyx.in", type: "website" });
 }
 
 function timeAgo(ts: number): string {
@@ -188,6 +207,7 @@ async function viewPaste(
   const charCount = paste.content.length;
   const title = paste.title || "Untitled paste";
   const created = new Date(paste.created_at).toISOString().replace("T", " ").slice(0, 19) + " UTC";
+  const description = paste.content.replace(/\s+/g, " ").trim().slice(0, 160);
 
   const textUrl = `/${id}`;
   const mdUrl = `/${id}?view=markdown`;
@@ -218,7 +238,11 @@ async function viewPaste(
     </div>
     ${contentHtml}
   `;
-  return layout(title, body);
+  return layout(title, body, {
+    url: `${url.origin}/${id}`,
+    description,
+    type: "article",
+  });
 }
 
 export default {
