@@ -37,6 +37,47 @@ function generateId(): string {
   return id;
 }
 
+// Temporary file uploads (litterbox-style)
+const MAX_FILE_BYTES = 10 * 1024 * 1024;
+const EXPIRY_HOURS = [1, 12, 24, 72];
+const DEFAULT_EXPIRY_HOURS = 24;
+
+interface FileMeta {
+  name: string;
+  type: string;
+  size: number;
+  created_at: number;
+  expires_at: number;
+}
+
+function formatBytes(n: number): string {
+  if (n < 1024) return n + " B";
+  if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " KB";
+  return (n / (1024 * 1024)).toFixed(1) + " MB";
+}
+
+function fileExt(name: string): string {
+  const m = name.match(/\.([A-Za-z0-9]{1,10})$/);
+  return m ? "." + m[1].toLowerCase() : "";
+}
+
+// Types safe to render inline on our origin; everything else is forced to download.
+function isInlineSafe(type: string): boolean {
+  const t = type.toLowerCase().split(";")[0].trim();
+  if (t === "image/svg+xml") return false;
+  return (
+    t.startsWith("image/") ||
+    t.startsWith("video/") ||
+    t.startsWith("audio/") ||
+    t === "application/pdf" ||
+    t === "text/plain"
+  );
+}
+
+function formatUtc(ts: number): string {
+  return new Date(ts).toISOString().replace("T", " ").slice(0, 19) + " UTC";
+}
+
 const CSS = `
   *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
   :root {
@@ -96,6 +137,20 @@ const CSS = `
   .top-row { display: flex; gap: 1rem; }
   .top-row .form-group { flex: 1; }
   .line-count { color: var(--muted); font-size: 0.78rem; margin-top: 0.3rem; text-align: right; }
+  .section-title { font-size: 1.15rem; font-weight: 600; margin: 2.5rem 0 1rem; padding-top: 1.5rem; border-top: 1px solid var(--border); }
+  input[type=file] {
+    width: 100%; background: var(--surface); border: 1px dashed var(--border);
+    color: var(--text); border-radius: 6px; padding: 0.9rem 0.75rem; font-size: 0.9rem; font-family: inherit;
+  }
+  input[type=file]::file-selector-button {
+    background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px;
+    padding: 0.35rem 0.8rem; margin-right: 0.75rem; cursor: pointer; font-family: inherit;
+  }
+  .hint { color: var(--muted); font-size: 0.78rem; margin-top: 0.3rem; }
+  .error { color: var(--accent); font-size: 0.85rem; margin-top: 0.4rem; }
+  .url-box { display: flex; gap: 0.6rem; margin: 1rem 0 1.25rem; }
+  .url-box input { flex: 1; font-family: 'Cascadia Code', 'Fira Code', 'Consolas', monospace; }
+  @media (max-width: 600px) { .top-row { flex-direction: column; gap: 0; } .top-row .form-group { flex: 1 1 auto !important; } }
 `;
 
 interface OgMeta {
@@ -106,7 +161,7 @@ interface OgMeta {
 
 function layout(title: string, body: string, og?: OgMeta): Response {
   const ogTitle = escapeHtml(`${title} — Pastry`);
-  const ogDesc = escapeHtml(og?.description ?? "Fast, simple paste sharing — text & markdown");
+  const ogDesc = escapeHtml(og?.description ?? "Fast, simple paste sharing — text, markdown & temporary files");
   const ogUrl = escapeHtml(og?.url ?? "https://pastry.volyx.in");
   const ogType = og?.type ?? "website";
   const html = `<!DOCTYPE html>
@@ -147,7 +202,7 @@ function homePage(): Response {
   const body = `
     <div class="hero">
       <h1>🥐 Pastry</h1>
-      <p>Fast, simple paste sharing — text &amp; markdown</p>
+      <p>Fast, simple paste sharing — text, markdown &amp; temporary files</p>
     </div>
     <form method="POST" action="/">
       <div class="top-row">
@@ -170,6 +225,27 @@ function homePage(): Response {
       </div>
       <button type="submit" class="btn btn-primary">Create paste</button>
     </form>
+
+    <div class="section-title" id="upload">Upload a temporary file</div>
+    <form method="POST" action="/upload" enctype="multipart/form-data" id="upload-form">
+      <div class="top-row">
+        <div class="form-group">
+          <label for="file">File (max ${formatBytes(MAX_FILE_BYTES)})</label>
+          <input type="file" id="file" name="file" required />
+          <div class="error" id="file-err" hidden></div>
+        </div>
+        <div class="form-group" style="flex:0 0 160px">
+          <label for="expire">Expire after</label>
+          <select id="expire" name="expire">
+            ${EXPIRY_HOURS.map(
+              (h) => `<option value="${h}"${h === DEFAULT_EXPIRY_HOURS ? " selected" : ""}>${h} hour${h === 1 ? "" : "s"}</option>`
+            ).join("")}
+          </select>
+        </div>
+      </div>
+      <button type="submit" class="btn btn-primary">Upload file</button>
+      <div class="hint">Files are deleted automatically when they expire.</div>
+    </form>
     <script>
       const ta = document.getElementById('content');
       const lc = document.getElementById('lc');
@@ -178,6 +254,21 @@ function homePage(): Response {
         lc.textContent = lines + ' lines · ' + ta.value.length + ' chars';
       }
       ta.addEventListener('input', update);
+
+      const MAX = ${MAX_FILE_BYTES};
+      const fi = document.getElementById('file');
+      const fe = document.getElementById('file-err');
+      function checkFile() {
+        const f = fi.files && fi.files[0];
+        const tooBig = !!f && f.size > MAX;
+        fe.hidden = !tooBig;
+        fe.textContent = tooBig ? 'File is too large (max ${formatBytes(MAX_FILE_BYTES)})' : '';
+        return !tooBig;
+      }
+      fi.addEventListener('change', checkFile);
+      document.getElementById('upload-form').addEventListener('submit', (e) => {
+        if (!checkFile()) e.preventDefault();
+      });
     </script>
   `;
   return layout("New paste", body, { url: "https://pastry.volyx.in", type: "website" });
@@ -245,6 +336,117 @@ async function viewPaste(
   });
 }
 
+function uploadedPage(fileUrl: string, meta: FileMeta, hours: number): Response {
+  const body = `
+    <div class="paste-title">File uploaded</div>
+    <div class="meta">
+      <span>${escapeHtml(meta.name)}</span>
+      <span>${formatBytes(meta.size)}</span>
+      <span class="badge">${escapeHtml(meta.type)}</span>
+    </div>
+    <div class="url-box">
+      <input type="text" id="file-url" value="${escapeHtml(fileUrl)}" readonly />
+      <button type="button" class="btn btn-primary" id="copy">Copy</button>
+    </div>
+    <p class="meta">Expires in ${hours} hour${hours === 1 ? "" : "s"} · ${formatUtc(meta.expires_at)}</p>
+    <div class="actions">
+      <a href="${escapeHtml(fileUrl)}" class="btn btn-secondary">Open file</a>
+      <a href="/#upload" class="btn btn-secondary">Upload another</a>
+    </div>
+    <script>
+      const u = document.getElementById('file-url');
+      u.addEventListener('focus', () => u.select());
+      document.getElementById('copy').addEventListener('click', async (e) => {
+        try { await navigator.clipboard.writeText(u.value); } catch { u.select(); document.execCommand('copy'); }
+        e.target.textContent = 'Copied!';
+        setTimeout(() => { e.target.textContent = 'Copy'; }, 1500);
+      });
+    </script>
+  `;
+  return layout("File uploaded", body, { url: fileUrl, description: `${meta.name} (${formatBytes(meta.size)})` });
+}
+
+async function handleUpload(request: Request, env: Env, url: URL): Promise<Response> {
+  const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
+  if (!(await checkRateLimit(env, ip))) {
+    return new Response("Rate limit exceeded — max 10 uploads per minute", {
+      status: 429,
+      headers: { "Retry-After": "60" },
+    });
+  }
+
+  // Reject obviously oversized bodies before buffering them (allow slack for multipart overhead)
+  const contentLength = Number(request.headers.get("Content-Length") ?? "0");
+  if (contentLength > MAX_FILE_BYTES + 64 * 1024) {
+    return new Response(`File too large (max ${formatBytes(MAX_FILE_BYTES)})`, { status: 413 });
+  }
+
+  let form: FormData;
+  try {
+    form = await request.formData();
+  } catch {
+    return new Response("Expected multipart/form-data with a 'file' field", { status: 400 });
+  }
+
+  const file = form.get("file") as unknown as File | string | null;
+  if (file === null || typeof file === "string" || file.size === 0) {
+    return new Response("File is required", { status: 400 });
+  }
+  if (file.size > MAX_FILE_BYTES) {
+    return new Response(`File too large (max ${formatBytes(MAX_FILE_BYTES)})`, { status: 413 });
+  }
+
+  const expireRaw = form.get("expire");
+  const hours = expireRaw === null || expireRaw === "" ? DEFAULT_EXPIRY_HOURS : Number(expireRaw);
+  if (!EXPIRY_HOURS.includes(hours)) {
+    return new Response(`Invalid expire — must be one of ${EXPIRY_HOURS.join(", ")} (hours)`, { status: 400 });
+  }
+
+  const rawType = (file.type || "").toLowerCase().trim();
+  const type = /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/.test(rawType) ? rawType : "application/octet-stream";
+  const name = (file.name || "file").replace(/[\r\n"\\/]/g, "_").slice(0, 200);
+  const now = Date.now();
+  const meta: FileMeta = {
+    name,
+    type,
+    size: file.size,
+    created_at: now,
+    expires_at: now + hours * 3600 * 1000,
+  };
+
+  const id = generateId();
+  await env.PASTES.put(`f:${id}`, await file.arrayBuffer(), {
+    expirationTtl: hours * 3600,
+    metadata: meta,
+  });
+
+  const fileUrl = `${url.origin}/f/${id}${fileExt(name)}`;
+  if ((request.headers.get("Accept") ?? "") === "text/plain") {
+    return new Response(fileUrl + "\n", { headers: { "Content-Type": "text/plain" } });
+  }
+  return uploadedPage(fileUrl, meta, hours);
+}
+
+async function serveFile(id: string, env: Env): Promise<Response> {
+  const { value, metadata } = await env.PASTES.getWithMetadata<FileMeta>(`f:${id}`, "arrayBuffer");
+  if (!value || !metadata) return new Response("Not found (or expired)", { status: 404 });
+
+  const disposition = isInlineSafe(metadata.type) ? "inline" : "attachment";
+  const asciiName = metadata.name.replace(/[^\x20-\x7e]/g, "_");
+  const maxAge = Math.max(0, Math.floor((metadata.expires_at - Date.now()) / 1000));
+
+  return new Response(value, {
+    headers: {
+      "Content-Type": metadata.type,
+      "Content-Disposition": `${disposition}; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(metadata.name)}`,
+      "Cache-Control": `public, max-age=${maxAge}`,
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "sandbox",
+      "Expires": new Date(metadata.expires_at).toUTCString(),
+    },
+  });
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -286,6 +488,16 @@ export default {
         return new Response(pasteUrl + "\n", { headers: { "Content-Type": "text/plain" } });
       }
       return Response.redirect(pasteUrl, 303);
+    }
+
+    if (request.method === "POST" && path === "/upload") {
+      return handleUpload(request, env, url);
+    }
+
+    // GET|HEAD /f/:id(.ext)
+    const fileMatch = path.match(/^\/f\/([A-Za-z0-9]{6,12})(?:\.[A-Za-z0-9]{1,10})?$/);
+    if (fileMatch && (request.method === "GET" || request.method === "HEAD")) {
+      return serveFile(fileMatch[1], env);
     }
 
     // GET /:id/raw

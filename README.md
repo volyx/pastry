@@ -12,6 +12,7 @@ A minimal pastebin alternative hosted on Cloudflare Workers with text and Markdo
 - Dark UI
 - Pastes stored in Cloudflare KV (1-year TTL)
 - 500 KB size limit
+- Temporary file uploads (up to 10 MB) that expire after 1, 12, 24 or 72 hours
 
 ## CLI usage
 
@@ -45,6 +46,15 @@ cat file.txt | pastry -t "My Notes"
 
 # Combine flags
 pastry -m -t "Architecture Doc" REACT_ARCHITECTURE.md
+
+# Upload a temporary file (default expiry: 24h)
+pastry -u screenshot.png
+
+# Upload with a 1-hour expiry
+pastry -u -e 1 build.zip
+
+# Raw curl
+curl -F file=@build.zip -F expire=12 -H 'Accept: text/plain' https://pastry.volyx.in/upload
 ```
 
 The URL is printed to stdout and copied to clipboard automatically (macOS `pbcopy`, Linux `xclip`).
@@ -55,6 +65,8 @@ The URL is printed to stdout and copied to clipboard automatically (macOS `pbcop
 |------|-------------|
 | `-m` | Force Markdown rendering |
 | `-t <title>` | Set paste title |
+| `-u` | Upload as a temporary file (max 10 MB) instead of a text paste |
+| `-e <hours>` | File expiry: `1`, `12`, `24` (default) or `72` |
 | `[file]` | Read from file instead of stdin |
 
 ## URL structure
@@ -65,6 +77,8 @@ The URL is printed to stdout and copied to clipboard automatically (macOS `pbcop
 | `https://pastry.volyx.in/:id` | View paste (text or Markdown) |
 | `https://pastry.volyx.in/:id?view=markdown` | Force Markdown view |
 | `https://pastry.volyx.in/:id/raw` | Raw plaintext |
+| `POST https://pastry.volyx.in/upload` | Upload a temporary file (`file`, `expire` fields) |
+| `https://pastry.volyx.in/f/:id.ext` | Download a temporary file (extension optional) |
 
 ## Development
 
